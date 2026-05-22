@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <title>Guía NestJS + TypeORM + CRUD — Postnest</title>
+  <style>
+    @page { margin: 2cm; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      font-size: 11pt;
+      line-height: 1.5;
+      color: #1a1a1a;
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 1rem 1.5rem;
+    }
+    h1 { font-size: 22pt; color: #e0234e; border-bottom: 2px solid #e0234e; padding-bottom: 0.3em; }
+    h2 { font-size: 16pt; color: #333; margin-top: 1.5em; page-break-after: avoid; }
+    h3 { font-size: 13pt; color: #555; margin-top: 1.2em; }
+    table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: 10pt; }
+    th, td { border: 1px solid #ccc; padding: 6px 10px; text-align: left; }
+    th { background: #f5f5f5; }
+    pre, code {
+      font-family: "Consolas", "Monaco", monospace;
+      font-size: 9pt;
+      background: #f4f4f4;
+    }
+    pre {
+      padding: 12px;
+      overflow-x: auto;
+      border-radius: 4px;
+      border: 1px solid #ddd;
+      page-break-inside: avoid;
+    }
+    code { padding: 2px 5px; border-radius: 3px; }
+    pre code { background: none; padding: 0; }
+    ul, ol { margin: 0.5em 0; padding-left: 1.5em; }
+    .note {
+      background: #fff8e6;
+      border-left: 4px solid #f0ad4e;
+      padding: 10px 14px;
+      margin: 1em 0;
+      font-size: 10pt;
+    }
+    .cover { text-align: center; margin: 3em 0 4em; }
+    .cover p { color: #666; }
+    hr { border: none; border-top: 1px solid #ddd; margin: 2em 0; }
+    .toc { background: #fafafa; padding: 1em 1.5em; border-radius: 6px; }
+    .toc ol { margin: 0; }
+  </style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>Guía práctica: NestJS + PostgreSQL + TypeORM</h1>
+  <p>Basada en el proyecto <strong>postnest</strong></p>
+  <p>Instalación · .env · Conexión BD · Pipes · CRUD · Comandos CLI</p>
+  <p><em>Documento de estudio para prueba técnica</em></p>
+</div>
+
+<div class="toc">
+  <h2>Índice</h2>
+  <ol>
+    <li>Qué instalar</li>
+    <li>Crear el proyecto desde cero</li>
+    <li>Archivo .env y ConfigModule</li>
+    <li>Conexión TypeORM</li>
+    <li>Pipes y ValidationPipe</li>
+    <li>TypeORM: entidades y repositorios</li>
+    <li>Comandos Nest CLI para un CRUD</li>
+    <li>CRUD completo paso a paso</li>
+    <li>Probar la API</li>
+    <li>Preguntas frecuentes en pruebas técnicas</li>
+    <li>Checklist de replicación</li>
+  </ol>
+</div>
+
+<hr />
+
+<h2>1. Qué instalar</h2>
+
+<h3>1.1 Herramientas en tu máquina</h3>
+<table>
+  <tr><th>Herramienta</th><th>Para qué</th></tr>
+  <tr><td>Node.js (LTS v20+)</td><td>Ejecutar NestJS</td></tr>
+  <tr><td>pnpm o npm</td><td>Gestor de dependencias</td></tr>
+  <tr><td>PostgreSQL</td><td>Base de datos</td></tr>
+  <tr><td>@nestjs/cli (global)</td><td>Generar proyecto y recursos</td></tr>
+</table>
+
+<pre><code># Instalar Nest CLI globalmente
+npm install -g @nestjs/cli
+
+# Opcional: pnpm
+npm install -g pnpm
+
+# PostgreSQL (ejemplo Arch Linux)
+sudo pacman -S postgresql
+sudo systemctl enable --now postgresql</code></pre>
+
+<h3>1.2 Crear la base de datos</h3>
+<pre><code>sudo -u postgres psql
+
+CREATE USER root WITH PASSWORD 'root';
+CREATE DATABASE postnest OWNER root;
+\q</code></pre>
+
+<div class="note">En producción usa usuarios y contraseñas seguros. El ejemplo coincide con el .env del curso.</div>
+
+<hr />
+
+<h2>2. Crear el proyecto desde cero</h2>
+
+<pre><code>nest new mi-api
+cd mi-api</code></pre>
+
+<h3>2.1 Dependencias (como en postnest)</h3>
+<pre><code>pnpm add @nestjs/config @nestjs/typeorm typeorm pg
+pnpm add class-validator class-transformer
+pnpm add @nestjs/mapped-types</code></pre>
+
+<table>
+  <tr><th>Paquete</th><th>Función</th></tr>
+  <tr><td>@nestjs/config</td><td>Leer variables del archivo .env</td></tr>
+  <tr><td>@nestjs/typeorm + typeorm + pg</td><td>ORM y driver PostgreSQL</td></tr>
+  <tr><td>class-validator + class-transformer</td><td>Validar DTOs (usado por ValidationPipe)</td></tr>
+  <tr><td>@nestjs/mapped-types</td><td>PartialType, PickType, OmitType para DTOs</td></tr>
+</table>
+
+<hr />
+
+<h2>3. Archivo .env y ConfigModule</h2>
+
+<p>Crea <code>.env</code> en la raíz del proyecto (añádelo a <code>.gitignore</code>):</p>
+
+<pre><code>DATABASE_HOST=localhost
+DATABASE_PORT=5432
+DATABASE_USER=root
+DATABASE_PASS=root
+DATABASE_NAME=postnest
+
+PORT=3000</code></pre>
+
+<p>Nest no lee el .env solo: debes registrar <strong>ConfigModule</strong> en <code>app.module.ts</code>:</p>
+
+<pre><code>import { ConfigModule } from '@nestjs/config';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,  // ConfigService disponible en todos los módulos
+    }),
+    // ... TypeOrmModule, otros módulos
+  ],
+})
+export class AppModule {}</code></pre>
+
+<p>En cualquier servicio o factory puedes inyectar <code>ConfigService</code> y leer:</p>
+<pre><code>configService.get('DATABASE_HOST')
+configService.get&lt;number&gt;('DATABASE_PORT')</code></pre>
+
+<hr />
+
+<h2>4. Conexión TypeORM con configuración Nest</h2>
+
+<h3>4.1 Archivo src/config/typeorm.config.ts</h3>
+<pre><code>import { ConfigService } from '@nestjs/config';
+import { TypeOrmModuleOptions } from '@nestjs/typeorm';
+import { join } from 'path';
+
+export const typeOrmConfig = (
+  configService: ConfigService,
+): TypeOrmModuleOptions =&gt; ({
+  type: 'postgres',
+  host: configService.get('DATABASE_HOST'),
+  port: configService.get&lt;number&gt;('DATABASE_PORT'),
+  username: configService.get('DATABASE_USER'),
+  password: configService.get('DATABASE_PASS'),
+  database: configService.get('DATABASE_NAME'),
+  entities: [join(__dirname, '../**/*.entity.{js,ts}')],
+  synchronize: true,  // Solo desarrollo
+  logging: true,
+});</code></pre>
+
+<h3>4.2 Registrar en app.module.ts</h3>
+<pre><code>import { TypeOrmModule } from '@nestjs/typeorm';
+import { ConfigService } from '@nestjs/config';
+import { typeOrmConfig } from './config/typeorm.config';
+
+TypeOrmModule.forRootAsync({
+  useFactory: typeOrmConfig,
+  inject: [ConfigService],
+}),</code></pre>
+
+<table>
+  <tr><th>Opción</th><th>Significado</th></tr>
+  <tr><td>forRootAsync</td><td>Conexión global usando factory async (ideal con .env)</td></tr>
+  <tr><td>forFeature([Entity])</td><td>Registra repositorio de una entidad en un módulo</td></tr>
+  <tr><td>synchronize: true</td><td>Crea/actualiza tablas según entidades (no usar en producción)</td></tr>
+  <tr><td>entities</td><td>Ruta glob de archivos *.entity.ts</td></tr>
+</table>
+
+<p>Arrancar y comprobar conexión:</p>
+<pre><code>pnpm run start:dev</code></pre>
+
+<hr />
+
+<h2>5. Pipes y pipe de validación</h2>
+
+<h3>5.1 ¿Qué es un Pipe en NestJS?</h3>
+<p>Un <strong>Pipe</strong> es una clase que transforma o valida datos <em>antes</em> de que lleguen al handler del controlador. Se ejecuta en la capa de enrutamiento.</p>
+
+<p>Usos típicos:</p>
+<ul>
+  <li><strong>Transformación:</strong> convertir string a number (<code>ParseIntPipe</code>)</li>
+  <li><strong>Validación:</strong> comprobar que el body cumple reglas (<code>ValidationPipe</code>)</li>
+</ul>
+
+<h3>5.2 Pipes integrados más usados</h3>
+<table>
+  <tr><th>Pipe</th><th>Uso</th><th>Ejemplo</th></tr>
+  <tr><td>ValidationPipe</td><td>Valida DTOs con class-validator</td><td>Body de POST/PATCH</td></tr>
+  <tr><td>ParseIntPipe</td><td>Convierte param a número</td><td>@Param('id', ParseIntPipe)</td></tr>
+  <tr><td>ParseUUIDPipe</td><td>Valida UUID</td><td>IDs tipo uuid</td></tr>
+  <tr><td>DefaultValuePipe</td><td>Valor por defecto</td><td>Query opcionales</td></tr>
+</table>
+
+<h3>5.3 ValidationPipe global (como en postnest/main.ts)</h3>
+<pre><code>import { ValidationPipe } from '@nestjs/common';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule);
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,  // opcional: rechaza campos extra
+      transform: true,             // opcional: convierte tipos (ej. string a number)
+    }),
+  );
+  await app.listen(process.env.PORT ?? 3000);
+}</code></pre>
+
+<table>
+  <tr><th>Opción</th><th>Efecto</th></tr>
+  <tr><td>whitelist: true</td><td>Elimina del objeto propiedades que no tengan decorador en el DTO</td></tr>
+  <tr><td>forbidNonWhitelisted: true</td><td>Responde 400 si envían campos no permitidos</td></tr>
+  <tr><td>transform: true</td><td>Aplica @Type() y convierte payloads a instancias del DTO</td></tr>
+</table>
+
+<h3>5.4 ValidationPipe solo en una ruta</h3>
+<pre><code>@Post()
+create(@Body(ValidationPipe) createDto: CreateCategoryDto) {
+  return this.service.create(createDto);
+}</code></pre>
+<p>Con pipe global en main.ts no hace falta repetirlo en cada método.</p>
+
+<h3>5.5 DTO + decoradores class-validator</h3>
+<p>El ValidationPipe lee los decoradores del DTO. Ejemplo del proyecto:</p>
+
+<pre><code>// create-category.dto.ts
+import { IsString, IsNotEmpty, MinLength, MaxLength } from 'class-validator';
+
+export class CreateCategoryDto {
+  @IsString({ message: 'El nombre debe ser texto' })
+  @IsNotEmpty({ message: 'El nombre no puede ir vacío' })
+  @MinLength(2)
+  @MaxLength(60)
+  name: string;
+}</code></pre>
+
+<pre><code>// update-category.dto.ts
+import { PartialType } from '@nestjs/mapped-types';
+import { CreateCategoryDto } from './create-category.dto';
+
+export class UpdateCategoryDto extends PartialType(CreateCategoryDto) {}
+</code></pre>
+
+<p><code>PartialType</code> hace todos los campos opcionales y reutiliza las validaciones del DTO de creación.</p>
+
+<h3>5.6 Flujo cuando llega una petición</h3>
+<ol>
+  <li>Cliente envía JSON → <code>POST /categories</code> con body <code>{"name":"Tech"}</code></li>
+  <li>Nest enruta al <code>CategoriesController.create</code></li>
+  <li><strong>ValidationPipe</strong> transforma el body a <code>CreateCategoryDto</code> y ejecuta validadores</li>
+  <li>Si falla → respuesta <strong>400 Bad Request</strong> con array de errores</li>
+  <li>Si pasa → el servicio recibe un DTO ya validado</li>
+</ol>
+
+<h3>5.7 Ejemplo de error 400</h3>
+<pre><code>// POST {}  (body vacío)
+{
+  "statusCode": 400,
+  "message": [
+    "El nombre no puede ir vacío",
+    "name must be a string"
+  ],
+  "error": "Bad Request"
+}</code></pre>
+
+<h3>5.8 ParseIntPipe en parámetros de ruta</h3>
+<p>En postnest se usa <code>+id</code> manualmente. Mejor práctica:</p>
+<pre><code>@Get(':id')
+findOne(@Param('id', ParseIntPipe) id: number) {
+  return this.categoriesService.findOne(id);
+}</code></pre>
+<p>Si <code>id</code> no es número → 400 automático.</p>
+
+<h3>5.9 Pipe personalizado (concepto para la prueba)</h3>
+<pre><code>import { PipeTransform, Injectable, BadRequestException } from '@nestjs/common';
+
+@Injectable()
+export class UppercasePipe implements PipeTransform {
+  transform(value: string) {
+    if (typeof value !== 'string') {
+      throw new BadRequestException('Se esperaba un string');
+    }
+    return value.toUpperCase();
+  }
+}
+
+// Uso: @Query('q', UppercasePipe) q: string</code></pre>
+
+<hr />
+
+<h2>6. TypeORM: entidades y repositorios</h2>
+
+<h3>6.1 Entidad (tabla categories)</h3>
+<pre><code>// src/categories/entities/category.entity.ts
+import { Entity, PrimaryGeneratedColumn, Column } from 'typeorm';
+
+@Entity()
+export class Category {
+  @PrimaryGeneratedColumn()
+  id: number;
+
+  @Column({ type: 'varchar', length: 60 })
+  name: string;
+}</code></pre>
+
+<h3>6.2 Módulo con forFeature</h3>
+<pre><code>@Module({
+  imports: [TypeOrmModule.forFeature([Category])],
+  controllers: [CategoriesController],
+  providers: [CategoriesService],
+})
+export class CategoriesModule {}</code></pre>
+
+<h3>6.3 Servicio con repositorio</h3>
+<pre><code>@Injectable()
+export class CategoriesService {
+  constructor(
+    @InjectRepository(Category)
+    private readonly categoryRepository: Repository&lt;Category&gt;,
+  ) {}
+
+  create(dto: CreateCategoryDto) {
+    const category = this.categoryRepository.create(dto);
+    return this.categoryRepository.save(category);
+  }
+
+  findAll() {
+    return this.categoryRepository.find();
+  }
+
+  async findOne(id: number) {
+    const category = await this.categoryRepository.findOneBy({ id });
+    if (!category) {
+      throw new NotFoundException('Categoría no existe');
+    }
+    return category;
+  }
+
+  async update(id: number, dto: UpdateCategoryDto) {
+    const category = await this.findOne(id);
+    Object.assign(category, dto);
+    return this.categoryRepository.save(category);
+  }
+
+  async remove(id: number) {
+    const category = await this.findOne(id);
+    await this.categoryRepository.remove(category);
+    return { deleted: true };
+  }
+}</code></pre>
+
+<hr />
+
+<h2>7. Comandos Nest CLI para un CRUD</h2>
+
+<pre><code># Genera módulo + controller + service + DTOs + rutas REST
+nest g resource categories
+
+# Respuestas del CLI:
+# Transport: REST API
+# Generate CRUD entry points: Yes
+
+# Alternativa manual:
+nest g module categories
+nest g controller categories
+nest g service categories</code></pre>
+
+<p>La entidad <code>*.entity.ts</code> se crea a mano en <code>src/categories/entities/</code>.</p>
+
+<hr />
+
+<h2>8. CRUD: rutas del controlador</h2>
+
+<table>
+  <tr><th>Método HTTP</th><th>Ruta</th><th>Acción</th></tr>
+  <tr><td>POST</td><td>/categories</td><td>create</td></tr>
+  <tr><td>GET</td><td>/categories</td><td>findAll</td></tr>
+  <tr><td>GET</td><td>/categories/:id</td><td>findOne</td></tr>
+  <tr><td>PATCH</td><td>/categories/:id</td><td>update</td></tr>
+  <tr><td>DELETE</td><td>/categories/:id</td><td>remove</td></tr>
+</table>
+
+<pre><code>@Controller('categories')
+export class CategoriesController {
+  constructor(private readonly categoriesService: CategoriesService) {}
+
+  @Post()
+  create(@Body() createCategoryDto: CreateCategoryDto) {
+    return this.categoriesService.create(createCategoryDto);
+  }
+
+  @Get()
+  findAll() {
+    return this.categoriesService.findAll();
+  }
+
+  @Get(':id')
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.categoriesService.findOne(id);
+  }
+
+  @Patch(':id')
+  update(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() updateCategoryDto: UpdateCategoryDto,
+  ) {
+    return this.categoriesService.update(id, updateCategoryDto);
+  }
+
+  @Delete(':id')
+  remove(@Param('id', ParseIntPipe) id: number) {
+    return this.categoriesService.remove(id);
+  }
+}</code></pre>
+
+<hr />
+
+<h2>9. Probar la API</h2>
+
+<pre><code>pnpm run start:dev
+
+# Crear
+curl -X POST http://localhost:3000/categories \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Tecnología"}'
+
+# Listar
+curl http://localhost:3000/categories
+
+# Una por id
+curl http://localhost:3000/categories/1
+
+# Actualizar
+curl -X PATCH http://localhost:3000/categories/1 \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Deportes"}'
+
+# Eliminar
+curl -X DELETE http://localhost:3000/categories/1
+
+# Probar validación (debe dar 400)
+curl -X POST http://localhost:3000/categories \
+  -H "Content-Type: application/json" \
+  -d '{}'</code></pre>
+
+<hr />
+
+<h2>10. Preguntas frecuentes en pruebas técnicas</h2>
+
+<ul>
+  <li><strong>¿Por qué forRootAsync?</strong> Para inyectar ConfigService y leer .env sin hardcodear credenciales.</li>
+  <li><strong>¿DTO vs Entity?</strong> DTO = contrato de la API; Entity = esquema de la tabla en BD.</li>
+  <li><strong>¿Qué hace synchronize?</strong> Sincroniza esquema con entidades; en producción se usan migrations.</li>
+  <li><strong>¿Dónde va la validación?</strong> En el DTO (decoradores) + ValidationPipe (ejecuta la validación).</li>
+  <li><strong>¿Cómo devolver 404?</strong> <code>throw new NotFoundException('mensaje')</code>.</li>
+  <li><strong>¿Inyección de dependencias?</strong> Nest instancia servicios y repositorios automáticamente vía constructores.</li>
+</ul>
+
+<hr />
+
+<h2>11. Checklist para replicar postnest</h2>
+
+<ol>
+  <li>nest new postnest-clone</li>
+  <li>Instalar: config, typeorm, pg, class-validator, class-transformer, mapped-types</li>
+  <li>Crear .env con DATABASE_* y PORT</li>
+  <li>Crear src/config/typeorm.config.ts</li>
+  <li>Configurar app.module.ts (ConfigModule + TypeOrmModule.forRootAsync)</li>
+  <li>ValidationPipe global en main.ts</li>
+  <li>Crear base de datos en PostgreSQL</li>
+  <li>nest g resource categories</li>
+  <li>Crear category.entity.ts y TypeOrmModule.forFeature en el módulo</li>
+  <li>Implementar los 5 métodos en el service</li>
+  <li>Probar con curl o Postman/Thunder Client</li>
+</ol>
+
+<div class="note">
+  <strong>Estado del proyecto postnest:</strong> create, findAll y findOne están implementados.
+  update y remove en categories.service.ts aún son placeholders — complétalos con el código de la sección 6.3.
+</div>
+
+<hr />
+<p style="text-align:center;color:#888;font-size:9pt;">Generado para estudio — Proyecto postnest · NestJS 11 · TypeORM · PostgreSQL</p>
+
+</body>
+</html>
